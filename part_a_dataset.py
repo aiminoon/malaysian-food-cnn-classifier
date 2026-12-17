@@ -72,40 +72,66 @@ IMG_SIZE  = CONFIG["img_size"]
 # 2.  AUTO-DOWNLOAD HELPER  (optional — run once)
 # ══════════════════════════════════════════════
 
-def download_images(
-    classes:      List[str],
-    output_dir:   str,
-    max_per_class: int = 150,
-) -> None:
+def download_images(classes: List[str], output_dir: str, target: int = 200) -> None:
     """
-    Download images from Google using the `icrawler` library.
-    Install: pip install icrawler
-
-    Each class query is "<class_name> Malaysian food".
-    Images are saved to output_dir/<class_name>/
-
-    NOTE: Always manually review downloaded images — web images
-    can contain mislabelled or low-quality samples.
+    Enhanced downloader using BingImageCrawler with expanded keywords.
+    Target 180 raw to ensure ~125 images for the training set after splitting.
     """
-    try:
-        from icrawler.builtin import GoogleImageCrawler
-    except ImportError:
-        LOGGER.error("icrawler not installed. Run: pip install icrawler")
-        return
+    from icrawler.builtin import BingImageCrawler
+    
+    # Expanded keywords for better coverage
+    QUERY_MAP = {
+        "nasi_lemak": [
+            "nasi lemak bungkus", "nasi lemak sambal udang", "nasi lemak telur",
+            "authentic nasi lemak Malaysia", "nasi lemak fried chicken", "nasi lemak kukus",
+            "nasi lemak Malaysia", "nasi lemak ayam berempah", "nasi lemak rice"
+        ],
+        "roti_canai": [
+            "roti canai mamak style", "roti canai dhal curry", "roti canai Malaysia",
+            "roti canai telur", "roti canai garing", "Malaysian flatbread breakfast",
+            "roti canai mamak", "roti canai", "roti canai dhal"
+        ],
+        "char_kway_teow": [
+            "Penang char kway teow", "char kuey teow wok hei", "char kway teow prawn",
+            "duck egg char kway teow", "Malaysian fried flat noodles", "CKT food",
+            "char kway teow penang", "char kuey teow wok", "fried flat noodles"
+        ],
+        "teh_tarik": [
+            "teh tarik frothy", "teh tarik ais", "teh tarik Malaysia",
+            "teh tarik glass foam", "mamak tea pulling", "teh tarik hot",
+            "teh tarik foam", "teh tarik mamak", "Malaysian pulled tea"
+        ],
+        "cendol": [
+            "Malaysian cendol dessert", "ais cendol durian", "cendol gula melaka",
+            "cendol pandan jelly", "Penang famous cendol", "shaved ice cendol",
+            "cendol dessert", "cendol Malaysia", "ais cendol"
+        ],
+    }
+
+    # Using only Bing as Baidu is prone to timeouts and DuckDuckGo requires an update
+    engines = [BingImageCrawler] 
 
     for cls in classes:
         save_dir = os.path.join(output_dir, cls)
         os.makedirs(save_dir, exist_ok=True)
+        
+        queries = QUERY_MAP.get(cls, [f"{cls.replace('_', ' ')} food"])
+        
+        for engine_cls in engines:
+            for query in queries:
+                existing = len([f for f in os.listdir(save_dir) if f.lower().endswith(('.jpg', '.png', '.jpeg'))])
+                if existing >= target:
+                    break
+                
+                needed = target - existing
+                print(f"  [{engine_cls.__name__}] {cls}: {existing}/{target}. Searching '{query}'...")
+                
+                # Using log_level=50 to suppress warnings and focus on progress
+                crawler = engine_cls(storage={"root_dir": save_dir}, log_level=50)
+                crawler.crawl(keyword=query, max_num=40) 
 
-        query = f"{cls.replace('_', ' ')} Malaysian food"
-        LOGGER.info(f"Downloading '{query}' → {save_dir}")
-
-        crawler = GoogleImageCrawler(storage={"root_dir": save_dir})
-        crawler.crawl(keyword=query, max_num=max_per_class)
-
-    LOGGER.info("Download complete. Please manually inspect images.")
-
-
+    print(f"\n✅ Download check complete. Check 'data/raw' for counts.")
+    
 # ══════════════════════════════════════════════
 # 3.  TRAIN / VAL / TEST SPLIT
 # ══════════════════════════════════════════════
@@ -477,37 +503,72 @@ def dataset_report(data_root: str = DATA_ROOT) -> None:
 if __name__ == "__main__":
     import argparse
 
+    # ── Auto-detect Colab and set sensible defaults ───────────────
+    _colab       = os.path.isdir("/content/drive/MyDrive")
+    _base        = "/content/drive/MyDrive/WID3011" if _colab else "."
+    _default_raw   = f"{_base}/data/raw"
+    _default_split = f"{_base}/data/malaysian_food"
+    _default_plots = f"{_base}/results/plots"
+
     parser = argparse.ArgumentParser(description="Part A — Dataset Preparation")
-    parser.add_argument("--download",   action="store_true", help="Download images via icrawler")
-    parser.add_argument("--split",      action="store_true", help="Create train/val/test splits")
-    parser.add_argument("--analyse",    action="store_true", help="Print class distribution")
-    parser.add_argument("--visualise",  action="store_true", help="Save augmentation grid")
-    parser.add_argument("--data_root",  default=DATA_ROOT,   help="Dataset root directory")
+    parser.add_argument("--download",  action="store_true",
+                        help="Download images via Bing (multi-query per class)")
+    parser.add_argument("--split",     action="store_true",
+                        help="Create train/val/test splits from raw images")
+    parser.add_argument("--resplit",   action="store_true",
+                        help="Delete old split and redo (use after downloading more images)")
+    parser.add_argument("--analyse",   action="store_true",
+                        help="Print and plot class distribution")
+    parser.add_argument("--visualise", action="store_true",
+                        help="Save augmentation visualisation grid")
+    parser.add_argument("--data_root", default=_default_split,
+                        help="Split output dir (default: auto-detected)")
+    parser.add_argument("--raw_dir",   default=_default_raw,
+                        help="Raw images input dir (default: auto-detected)")
+    parser.add_argument("--target",    type=int, default=160,
+                        help="Target raw images per class (default: 160)")
     args = parser.parse_args()
 
-    os.makedirs("results/plots", exist_ok=True)
+    os.makedirs(_default_plots, exist_ok=True)
 
+    # ── Download ──────────────────────────────────────────────────
     if args.download:
-        download_images(CLASSES, output_dir="data/raw", max_per_class=150)
+        download_images(CLASSES, output_dir=args.raw_dir, target=args.target)
 
+    # ── Resplit (wipe + redo) ─────────────────────────────────────
+    if args.resplit:
+        import shutil
+        if os.path.exists(args.data_root):
+            shutil.rmtree(args.data_root)
+            LOGGER.info(f"Deleted old split at {args.data_root}")
+        args.split = True   # fall through to split
+
+    # ── Split ─────────────────────────────────────────────────────
     if args.split:
         counts = create_splits(
-            raw_dir    = "data/raw",
+            raw_dir    = args.raw_dir,
             output_dir = args.data_root,
         )
-        print("Split summary:", counts)
+        print("\nSplit summary:")
+        for split_name, n in counts.items():
+            print(f"  {split_name:<8} {n} images")
 
+    # ── Analyse ───────────────────────────────────────────────────
     if args.analyse:
         for split in ["train", "val", "test"]:
             counts = analyse_class_distribution(args.data_root, split)
             plot_class_distribution(
                 counts,
                 split     = split,
-                save_path = f"results/plots/class_dist_{split}.png",
+                save_path = f"{_default_plots}/class_dist_{split}.png",
             )
 
+    # ── Visualise ─────────────────────────────────────────────────
     if args.visualise:
-        visualise_augmentations(data_root=args.data_root)
+        visualise_augmentations(
+            data_root = args.data_root,
+            save_path = f"{_default_plots}/augmentation_grid.png",
+        )
 
-    if not any(vars(args).values()):
+    if not any([args.download, args.split, args.resplit, args.analyse, args.visualise]):
         dataset_report(args.data_root)

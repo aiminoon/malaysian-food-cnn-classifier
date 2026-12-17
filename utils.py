@@ -67,6 +67,21 @@ CONFIG = {
     "plots_dir":       "results/plots",
 }
 
+# ── Auto-detect Google Colab and override paths ──────────────────────
+def _detect_colab_paths():
+    """If running in Colab with Drive mounted, redirect all paths to Drive."""
+    drive_base = "/content/drive/MyDrive/WID3011"
+    if os.path.isdir("/content/drive/MyDrive"):
+        CONFIG["data_root"]       = f"{drive_base}/data/malaysian_food"
+        CONFIG["checkpoints_dir"] = f"{drive_base}/checkpoints"
+        CONFIG["results_dir"]     = f"{drive_base}/results"
+        CONFIG["plots_dir"]       = f"{drive_base}/results/plots"
+        # Ensure directories exist
+        for d in [CONFIG["checkpoints_dir"], CONFIG["plots_dir"]]:
+            os.makedirs(d, exist_ok=True)
+
+_detect_colab_paths()
+
 
 # ──────────────────────────────────────────────
 # 1.  REPRODUCIBILITY
